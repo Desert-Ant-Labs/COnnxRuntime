@@ -11,6 +11,12 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// C bindings for the D3D12 and DXGI interfaces, with their IIDs defined in this
+// file so the consumer links nothing new. See gpu_usable.
+#define COBJMACROS
+#include <initguid.h>
+#include <d3d12.h>
+#include <dxgi1_4.h>
 #endif
 
 // One session with its input/output names and an owned copy of the last run's
@@ -152,6 +158,62 @@ void dal_ort_free(DalOrtSession* s) {
   free(s);
 }
 
+#ifdef _WIN32
+// Whether DirectML will take this GPU. ONNX Runtime 1.23 also lists the
+// adapter of a machine with no GPU, such as a VM's, where DXGI offers only the
+// Microsoft Basic Render Driver. DirectML refuses a software adapter by
+// throwing out of CreateSession's noexcept frame, which ends the process, so
+// the same test runs here first and that machine gets a CPU session instead.
+//
+// ORT names the adapter by the "LUID" in the device's metadata, and without one
+// takes DXGI's first adapter. An adapter DXGI cannot find counts as refused.
+static int gpu_usable(const OrtApi* api, const OrtHardwareDevice* hw) {
+  typedef HRESULT(WINAPI * CreateFactory)(REFIID, void**);
+  HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+  CreateFactory create_factory =
+      dxgi ? (CreateFactory)(void*)GetProcAddress(dxgi, "CreateDXGIFactory1") : NULL;
+  IDXGIFactory4* factory = NULL;
+  if (!create_factory || FAILED(create_factory(&IID_IDXGIFactory4, (void**)&factory))) return 0;
+
+  const OrtKeyValuePairs* metadata = api->HardwareDevice_Metadata(hw);
+  const char* text = metadata ? api->GetKeyValue(metadata, "LUID") : NULL;
+  IDXGIAdapter1* adapter = NULL;
+  HRESULT found = E_FAIL;
+  if (text && *text) {
+    char* end = NULL;
+    unsigned long long value = _strtoui64(text, &end, 10);
+    if (end && !*end) {
+      LUID luid;
+      luid.LowPart = (DWORD)(value & 0xffffffffu);
+      luid.HighPart = (LONG)(value >> 32);
+      found = IDXGIFactory4_EnumAdapterByLuid(factory, luid, &IID_IDXGIAdapter1, (void**)&adapter);
+    }
+  } else {
+    found = IDXGIFactory4_EnumAdapters1(factory, 0, &adapter);
+  }
+  IDXGIFactory4_Release(factory);
+  if (FAILED(found)) return 0;
+
+  // ORT's own test: the software flag, or the Basic Render Driver's IDs.
+  DXGI_ADAPTER_DESC1 desc;
+  int usable = SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc))
+      && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+      && !(desc.VendorId == 0x1414 && desc.DeviceId == 0x8c);
+
+  // DirectML then needs a D3D12 device at feature level 11. A null device
+  // pointer asks only whether one could be made.
+  if (usable) {
+    HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+    PFN_D3D12_CREATE_DEVICE create_device =
+        d3d12 ? (PFN_D3D12_CREATE_DEVICE)(void*)GetProcAddress(d3d12, "D3D12CreateDevice") : NULL;
+    usable = create_device
+        && SUCCEEDED(create_device((IUnknown*)adapter, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, NULL));
+  }
+  IDXGIAdapter1_Release(adapter);
+  return usable;
+}
+#endif
+
 // Select every device of `kind` that ORT already knows about onto `options`.
 // Returns 1 if at least one was added. Used for the GPU, which the DirectML
 // build reports without any registration step, unlike the NPU.
@@ -166,7 +228,11 @@ static int select_devices(DalOrtSession* s, OrtHardwareDeviceType kind) {
   size_t n = 0;
   for (size_t i = 0; i < count && n < 8; i++) {
     const OrtHardwareDevice* hw = api->EpDevice_Device(devices[i]);
-    if (hw && api->HardwareDevice_Type(hw) == kind) chosen[n++] = devices[i];
+    if (!hw || api->HardwareDevice_Type(hw) != kind) continue;
+#ifdef _WIN32
+    if (kind == OrtHardwareDeviceType_GPU && !gpu_usable(api, hw)) continue;
+#endif
+    chosen[n++] = devices[i];
   }
   if (n == 0) return 0;
   status = api->SessionOptionsAppendExecutionProvider_V2(
