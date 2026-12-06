@@ -46,6 +46,16 @@ under `C:\Program Files\WindowsApps`, whose ACL denies a directory listing.
 `dal_ort_accelerators` reports which providers were added to the session, not
 which nodes they claimed. Proving placement needs a profile.
 
+## CPU threads
+
+`dal_ort_create_threads` builds the same session as `dal_ort_create` and sets
+the CPU provider's threads for that session. With `cpu_threads` above 0, ONNX
+Runtime runs the session on that many intra-op threads (1 runs it on the calling
+thread alone), and the threads block between runs instead of spin-waiting. 0 or
+less keeps ONNX Runtime's default, which is one thread per core that spins after
+every run, so a small graph run next to other CPU work keeps every core busy
+between its runs. `dal_ort_create` keeps the default.
+
 ## Platforms
 
 Windows is the only platform this has been built and run on. The shim keeps
