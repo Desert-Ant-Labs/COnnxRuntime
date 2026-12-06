@@ -270,6 +270,12 @@ static int select_npu(DalOrtSession* s, const char* library) {
 DalOrtSession* dal_ort_create(const char* path, int accelerator,
                               const char* npu_ep_library,
                               char* errbuf, int errbuf_len) {
+  return dal_ort_create_threads(path, accelerator, npu_ep_library, 0, errbuf, errbuf_len);
+}
+
+DalOrtSession* dal_ort_create_threads(const char* path, int accelerator,
+                                      const char* npu_ep_library, int cpu_threads,
+                                      char* errbuf, int errbuf_len) {
   if (!path || !*path) { set_err(errbuf, errbuf_len, "no model path"); return NULL; }
 
   DalOrtSession* s = (DalOrtSession*)calloc(1, sizeof(DalOrtSession));
@@ -285,6 +291,12 @@ DalOrtSession* dal_ort_create(const char* path, int accelerator,
   if (check(api, create_env(api, &s->env), errbuf, errbuf_len, "CreateEnv")) goto fail;
   if (check(api, api->CreateSessionOptions(&s->options),
             errbuf, errbuf_len, "CreateSessionOptions")) goto fail;
+  if (cpu_threads > 0) {
+    if (check(api, api->SetIntraOpNumThreads(s->options, cpu_threads),
+              errbuf, errbuf_len, "SetIntraOpNumThreads")) goto fail;
+    if (check(api, api->AddSessionConfigEntry(s->options, "session.intra_op.allow_spinning", "0"),
+              errbuf, errbuf_len, "AddSessionConfigEntry")) goto fail;
+  }
 
   if (accelerator & DAL_ORT_GPU && select_gpu(s)) s->accelerators |= DAL_ORT_GPU;
   if (accelerator & DAL_ORT_NPU && select_npu(s, npu_ep_library))

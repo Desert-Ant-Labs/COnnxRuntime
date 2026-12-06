@@ -67,6 +67,15 @@ void dal_ort_set_logger(DalOrtLogFn fn);
 DalOrtSession* dal_ort_create(const char* path, int accelerator,
                               const char* npu_ep_library,
                               char* errbuf, int errbuf_len);
+// As dal_ort_create, with the CPU provider's threads for this session: with
+// `cpu_threads` above 0, that many intra-op threads (1: the calling thread
+// alone), which never spin-wait between runs. ONNX Runtime's default is a
+// thread per core that spins after every run, and beside other work on the
+// same cores (a model running a small graph next to its own kernels) the
+// spinning threads take the cores that work needs. 0 keeps the default.
+DalOrtSession* dal_ort_create_threads(const char* path, int accelerator,
+                                      const char* npu_ep_library, int cpu_threads,
+                                      char* errbuf, int errbuf_len);
 void dal_ort_free(DalOrtSession* s);
 
 int dal_ort_num_inputs(const DalOrtSession* s);
