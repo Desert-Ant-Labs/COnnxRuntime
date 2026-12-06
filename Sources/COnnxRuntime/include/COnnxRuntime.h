@@ -72,7 +72,7 @@ DalOrtSession* dal_ort_create(const char* path, int accelerator,
 // alone), which never spin-wait between runs. ONNX Runtime's default is a
 // thread per core that spins after every run, and beside other work on the
 // same cores (a model running a small graph next to its own kernels) the
-// spinning threads take the cores that work needs. 0 keeps the default.
+// spinning threads take the cores that work needs. 0 or less keeps the default.
 DalOrtSession* dal_ort_create_threads(const char* path, int accelerator,
                                       const char* npu_ep_library, int cpu_threads,
                                       char* errbuf, int errbuf_len);
